@@ -2,7 +2,7 @@
 MindMitra — Cognitive Games
 Run: streamlit run mindmitra.py
 Core dependencies: streamlit>=1.37, pandas
-Optional voice transcription: SpeechRecognition + PyAudio (or a supported audio backend).
+Voice input: SpeechRecognition (Streamlit browser audio input; PyAudio is not required).
 """
 import json, random, re, time, uuid, hashlib, hmac, secrets, tempfile, os, html
 from pathlib import Path
@@ -76,6 +76,25 @@ hr {border-color:rgba(190,205,255,.16);}
  .glass,.hero {animation:rise .45s ease both;}
  @keyframes rise {from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 }
+
+/* Premium MindMitra refresh */
+.block-container{max-width:1440px;padding-top:1.6rem;padding-bottom:3rem}
+.stApp{background:radial-gradient(ellipse at 8% 2%,rgba(86,92,220,.28),transparent 34%),radial-gradient(ellipse at 92% 12%,rgba(0,194,210,.16),transparent 32%),linear-gradient(145deg,#0b1222 0%,#111d33 48%,#080e1a 100%)}
+.hero{position:relative;overflow:hidden;background:linear-gradient(115deg,rgba(91,76,210,.48),rgba(0,190,220,.22) 58%,rgba(35,68,120,.25));border:1px solid rgba(174,197,255,.30);border-radius:30px;padding:34px 36px;margin:8px 0 26px;box-shadow:0 24px 70px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.13)}
+.hero:after{content:"";position:absolute;width:260px;height:260px;right:-65px;top:-125px;border-radius:50%;border:1px solid rgba(255,255,255,.12);box-shadow:0 0 0 28px rgba(255,255,255,.025),0 0 0 58px rgba(255,255,255,.018)}
+.hero h1{font-size:clamp(2rem,4vw,3rem);line-height:1.12}
+.glass{min-height:238px;position:relative;overflow:hidden;background:linear-gradient(145deg,rgba(40,57,88,.78),rgba(18,29,49,.82));border:1px solid rgba(183,204,255,.22);border-radius:26px;padding:25px;box-shadow:0 18px 42px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.09);transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+.glass:before{content:"";position:absolute;inset:0 0 auto;height:3px;background:linear-gradient(90deg,#8b7cff,#4bd9e8,transparent);opacity:.85}
+div.stButton>button,div.stFormSubmitButton>button{border-radius:15px;min-height:49px;border:1px solid rgba(190,205,255,.25);background:linear-gradient(105deg,#6556dc 0%,#397ed0 55%,#159ab5 100%);color:white;font-weight:750;letter-spacing:.01em;box-shadow:0 8px 22px rgba(45,93,190,.18);transition:all .2s ease}
+div.stButton>button:hover,div.stFormSubmitButton>button:hover{transform:translateY(-2px);box-shadow:0 13px 28px rgba(58,124,220,.30);border-color:rgba(220,235,255,.55);color:white}
+[data-testid="stMetric"]{background:linear-gradient(145deg,rgba(255,255,255,.09),rgba(255,255,255,.035));border:1px solid rgba(190,205,255,.18);padding:17px 18px;border-radius:20px;box-shadow:0 12px 28px rgba(0,0,0,.12)}
+[data-testid="stMetricValue"]{font-weight:800;letter-spacing:-.04em}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#151f39 0%,#0b1222 100%)}
+[data-testid="stProgressBar"]>div>div{background:linear-gradient(90deg,#7668f0,#27c6d6)}
+.timer{font-size:2.35rem;font-weight:850;letter-spacing:-.05em;color:#8af0ff;padding:16px 20px;border-radius:19px;text-align:center;background:linear-gradient(110deg,rgba(39,190,220,.14),rgba(100,95,225,.13));border:1px solid rgba(90,220,245,.30);box-shadow:0 10px 30px rgba(0,0,0,.16)}
+[data-testid="stDataFrame"]{border:1px solid rgba(190,205,255,.18);border-radius:16px;overflow:hidden}
+@media(max-width:800px){.block-container{padding-left:1rem;padding-right:1rem}.hero{padding:25px 22px}.glass{min-height:210px;padding:20px}}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -279,8 +298,8 @@ def begin_game(game, difficulty):
     qs, seconds=make_questions(game,difficulty)
     st.session_state.play={"game":game,"difficulty":difficulty,"questions":qs,"index":0,
        "score":0,"answered":False,"selected":None,"started":time.time(),
-       "deadline":time.time()+seconds*len(qs),"seconds_per_question":seconds,
-       "paused":False,"remaining":seconds*len(qs),"finished":False,"saved":False,
+       "deadline":time.time()+seconds,"round_seconds":seconds,
+       "paused":False,"remaining":seconds,"finished":False,"saved":False,
        "study_hidden":False}
 
 def finish_game(timed_out=False):
@@ -295,37 +314,69 @@ def finish_game(timed_out=False):
         save_result(p["game"],score,p["score"],total,p["difficulty"],p["elapsed"])
         p["saved"]=True
 
-def speak(text, key):
-    # Browser-native speech synthesis; no external TTS service required.
-    safe=json.dumps(str(text))
+def speech_locale():
+    return {"English":"en-IN", "ಕನ್ನಡ":"kn-IN", "हिन्दी":"hi-IN"}.get(
+        st.session_state.get("language", "English"), "en-IN"
+    )
+
+def speak(text, key, rate=None):
+    safe = json.dumps(str(text), ensure_ascii=False)
+    locale = json.dumps(speech_locale())
+    voice_rate = max(0.65, min(1.25, float(rate if rate is not None else st.session_state.get("voice_rate", 0.9))))
     st.components.v1.html(f"""<script>
-    try {{ const u=new SpeechSynthesisUtterance({safe}); u.rate=1; u.volume=1;
-    window.speechSynthesis.cancel(); window.speechSynthesis.speak(u); }} catch(e) {{}}
-    </script>""",height=0)
+    try {{
+      const synth = window.speechSynthesis; synth.cancel();
+      const utterance = new SpeechSynthesisUtterance({safe});
+      const lang = {locale}; utterance.lang = lang;
+      utterance.rate = {voice_rate}; utterance.volume = 1;
+      const voices = synth.getVoices();
+      const preferred = voices.find(v => v.lang && v.lang.toLowerCase().startsWith(lang.toLowerCase()));
+      if (preferred) utterance.voice = preferred;
+      synth.speak(utterance);
+    }} catch(e) {{ console.log("MindMitra speech output:", e); }}
+    </script>""", height=0)
 
 def transcribe_audio(audio):
-    """Transcribe a browser-recorded WAV file; PyAudio is not required for st.audio_input."""
-    if audio is None:
-        return None, "Record an answer first."
+    if audio is None: return None, "Record an answer first."
     try:
         import io
         import speech_recognition as sr
         audio_bytes = audio.getvalue() if hasattr(audio, "getvalue") else audio.read()
-        if not audio_bytes:
-            return None, "The recording was empty. Please record your answer again."
+        if not audio_bytes: return None, "The recording was empty. Please record again."
         recognizer = sr.Recognizer()
+        recognizer.dynamic_energy_threshold = True
         with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
             clip = recognizer.record(source)
         try:
-            return recognizer.recognize_google(clip, language="en-IN"), ""
+            return recognizer.recognize_google(clip, language=speech_locale()), ""
         except sr.UnknownValueError:
-            return None, "I couldn't make out those words. Please speak clearly and try again."
+            return None, "I couldn't understand that recording. Please speak clearly and try again."
         except sr.RequestError as exc:
-            return None, f"Speech service unavailable. Check your internet connection and try again. ({exc})"
+            return None, f"Speech service unavailable. Check your internet connection. ({exc})"
     except ImportError:
         return None, "Voice input needs SpeechRecognition. Install it with: python -m pip install SpeechRecognition"
     except Exception as exc:
         return None, f"Voice input error: {exc}"
+
+def spoken_answer_index(transcript, options):
+    spoken = str(transcript).strip().casefold()
+    commands = {
+        "repeat": ("repeat", "say again", "read again", "फिर से", "दोहराओ", "ಮತ್ತೆ ಓದು", "ಮತ್ತೊಮ್ಮೆ"),
+        "pause": ("pause", "रुको", "ವಿರಾಮ", "ನಿಲ್ಲಿಸು"),
+        "next": ("next", "अगला", "ಮುಂದಿನ", "ಮುಂದೆ"),
+        "submit": ("submit", "जमा", "ಉತ್ತರ ಸಲ್ಲಿಸು"),
+    }
+    for command, phrases in commands.items():
+        if any(phrase in spoken for phrase in phrases):
+            return None, command
+    match = re.search(r"\b(?:option\s*)?(a|ay|b|bee|c|see|sea|d|dee)\b", spoken)
+    letters = {"a":0, "ay":0, "b":1, "bee":1, "c":2, "see":2, "sea":2, "d":3, "dee":3}
+    if match: return letters[match.group(1)], None
+    for index, option in enumerate(options):
+        candidate = str(option).casefold().strip()
+        if candidate and (candidate in spoken or spoken in candidate):
+            return index, None
+    return None, None
 
 
 TRANSLATIONS = {'ಕನ್ನಡ': {'Home': 'ಮುಖಪುಟ', 'Play Games': 'ಆಟಗಳನ್ನು ಆಡಿ', 'My Progress': 'ನನ್ನ ಪ್ರಗತಿ', 'Caregiver Dashboard': 'ಪಾಲಕರ ಡ್ಯಾಶ್\u200cಬೋರ್ಡ್', 'About': 'ನಮ್ಮ ಬಗ್ಗೆ', 'Navigate': 'ನ್ಯಾವಿಗೇಶನ್', "Today's practice": 'ಇಂದಿನ ಅಭ್ಯಾಸ', 'Switch player': 'ಆಟಗಾರರನ್ನು ಬದಲಿಸಿ', 'Delete player': 'ಆಟಗಾರರನ್ನು ಅಳಿಸಿ', 'Choose a player': 'ಆಟಗಾರರನ್ನು ಆಯ್ಕೆಮಾಡಿ', 'Play': 'ಆಡಿ', 'Create a player profile': 'ಆಟಗಾರರ ಪ್ರೊಫೈಲ್ ರಚಿಸಿ', 'Name': 'ಹೆಸರು', 'Avatar': 'ಅವತಾರ', 'Create profile': 'ಪ್ರೊಫೈಲ್ ರಚಿಸಿ', 'Pick up where you like': 'ನಿಮಗೆ ಇಷ್ಟವಾದ ಆಟವನ್ನು ಆಯ್ಕೆಮಾಡಿ', 'Play this game': 'ಈ ಆಟವನ್ನು ಆಡಿ', 'Game Library': 'ಆಟಗಳ ಸಂಗ್ರಹ', 'Difficulty': 'ಕಠಿಣತೆಯ ಮಟ್ಟ', 'Easy': 'ಸುಲಭ', 'Medium': 'ಮಧ್ಯಮ', 'Hard': 'ಕಠಿಣ', 'Start game': 'ಆಟ ಪ್ರಾರಂಭಿಸಿ', 'Read question': 'ಪ್ರಶ್ನೆಯನ್ನು ಓದಿ', 'Record spoken answer': 'ಮಾತಿನ ಉತ್ತರ ದಾಖಲಿಸಿ', 'Choose one answer': 'ಒಂದು ಉತ್ತರ ಆಯ್ಕೆಮಾಡಿ', 'Submit answer': 'ಉತ್ತರ ಸಲ್ಲಿಸಿ', 'Next question': 'ಮುಂದಿನ ಪ್ರಶ್ನೆ', 'Pause': 'ವಿರಾಮ', 'Resume': 'ಮುಂದುವರಿಸಿ', 'Restart round': 'ಸುತ್ತನ್ನು ಮರುಪ್ರಾರಂಭಿಸಿ', 'Correct answer!': 'ಸರಿಯಾದ ಉತ್ತರ!', 'Game paused.': 'ಆಟ ವಿರಾಮದಲ್ಲಿದೆ.', 'Round results': 'ಸುತ್ತಿನ ಫಲಿತಾಂಶ', 'Final score': 'ಅಂತಿಮ ಅಂಕ', 'Play again': 'ಮತ್ತೆ ಆಡಿ', 'Games played': 'ಆಡಿದ ಆಟಗಳು', 'Average score': 'ಸರಾಸರಿ ಅಂಕ', 'Best score': 'ಅತ್ಯುತ್ತಮ ಅಂಕ', 'Game types': 'ಆಟಗಳ ವಿಧಗಳು', 'Recent activity': 'ಇತ್ತೀಚಿನ ಚಟುವಟಿಕೆ', 'Welcome': 'ಸ್ವಾಗತ', 'Language': 'ಭಾಷೆ'}, 'हिन्दी': {'Home': 'होम', 'Play Games': 'खेल खेलें', 'My Progress': 'मेरी प्रगति', 'Caregiver Dashboard': 'देखभालकर्ता डैशबोर्ड', 'About': 'जानकारी', 'Navigate': 'नेविगेशन', "Today's practice": 'आज का अभ्यास', 'Switch player': 'खिलाड़ी बदलें', 'Delete player': 'खिलाड़ी हटाएँ', 'Choose a player': 'खिलाड़ी चुनें', 'Play': 'खेलें', 'Create a player profile': 'खिलाड़ी प्रोफ़ाइल बनाएँ', 'Name': 'नाम', 'Avatar': 'अवतार', 'Create profile': 'प्रोफ़ाइल बनाएँ', 'Pick up where you like': 'अपनी पसंद का खेल चुनें', 'Play this game': 'यह खेल खेलें', 'Game Library': 'खेल संग्रह', 'Difficulty': 'कठिनाई', 'Easy': 'आसान', 'Medium': 'मध्यम', 'Hard': 'कठिन', 'Start game': 'खेल शुरू करें', 'Read question': 'प्रश्न पढ़ें', 'Record spoken answer': 'बोला गया उत्तर रिकॉर्ड करें', 'Choose one answer': 'एक उत्तर चुनें', 'Submit answer': 'उत्तर जमा करें', 'Next question': 'अगला प्रश्न', 'Pause': 'रोकें', 'Resume': 'फिर शुरू करें', 'Restart round': 'राउंड फिर शुरू करें', 'Correct answer!': 'सही उत्तर!', 'Game paused.': 'खेल रुका हुआ है।', 'Round results': 'राउंड के परिणाम', 'Final score': 'अंतिम अंक', 'Play again': 'फिर खेलें', 'Games played': 'खेले गए खेल', 'Average score': 'औसत अंक', 'Best score': 'सबसे अच्छा अंक', 'Game types': 'खेलों के प्रकार', 'Recent activity': 'हाल की गतिविधि', 'Welcome': 'स्वागत है', 'Language': 'भाषा'}}
@@ -383,12 +434,22 @@ with st.sidebar:
     st.markdown("# 🧠 MindMitra")
     st.markdown(f"### {user['avatar']} {user['name']}")
     st.caption("COGNITIVE GAME STUDIO")
-    page_label=st.radio(tr("Navigate"),[tr(x) for x in ["Home","Play Games","My Progress","Caregiver Dashboard","About"]],key="nav")
-    page=dict(zip([tr(x) for x in ["Home","Play Games","My Progress","Caregiver Dashboard","About"]],["Home","Play Games","My Progress","Caregiver Dashboard","About"])).get(page_label,"Home")
-    st.session_state.page=page
-    if page == "Accessibility":
-        page = "Home"
-        st.session_state.nav = "Home"
+    with st.expander("🎙️ Voice assistant settings"):
+        st.caption("Speech input follows your selected language. Internet is required for transcription.")
+        st.slider("Speaking speed", 0.65, 1.25, 0.9, 0.05, key="voice_rate")
+        st.checkbox("Read feedback aloud", value=True, key="voice_feedback")
+    # Navigation uses one canonical page variable, never a widget key.
+    page_options = ["Home", "Play Games", "My Progress", "Caregiver Dashboard", "About"]
+    saved_page = st.session_state.get("page", "Home")
+    if saved_page not in page_options:
+        saved_page = "Home"
+    page = st.radio(
+        tr("Navigate"),
+        page_options,
+        index=page_options.index(saved_page),
+        format_func=tr
+    )
+    st.session_state.page = page
     st.divider()
     st.markdown("**Today's practice**")
     today=sum(1 for r in records if r.get("date","").startswith(date.today().isoformat()))
@@ -431,40 +492,51 @@ with st.sidebar:
             else:
                 st.error("The profile could not be deleted. Please try again.")
 
+def go_to_game(game):
+    # Home cards set page state before Streamlit reruns the script.
+    st.session_state.selected_game = game
+    st.session_state.page = "Play Games"
+
 def hero(title, subtitle):
     st.markdown(f'<div class="hero"><h1>{title}</h1><p>{subtitle}</p></div>',unsafe_allow_html=True)
 
 # ---------- Home ----------
 if page=="Home":
-    hero(f"Welcome, {user['name']} 👋", "Choose a short activity, enjoy the challenge and track your progress.")
+    hero(f"✨ Welcome, {user['name']}!", "A brighter space to keep your mind curious. Choose a game, enjoy the challenge and celebrate every step.")
     total=len(records); avg=round(sum(r.get("score",0) for r in records)/total,1) if total else 0
     c1,c2,c3,c4=st.columns(4)
     c1.metric("Games played",total); c2.metric("Average score",f"{avg}%")
     c3.metric("Best score",f"{max([r.get('score',0) for r in records],default=0)}%")
     c4.metric("Game types",len({r.get("game") for r in records}))
+    st.markdown("<div style='font-size:.78rem;font-weight:800;letter-spacing:.16em;color:#8ee8f2;margin:12px 0 8px'>YOUR COGNITIVE PLAYGROUND</div>",unsafe_allow_html=True)
     st.subheader(tr("Pick up where you like"))
-    st.markdown("Choose from five activities, each designed to practise a different thinking skill.")
+    st.markdown("<p style='color:#b9c7e4;font-size:1.02rem;margin-top:-8px'>Five thoughtfully designed activities. Pick one and make today count.</p>",unsafe_allow_html=True)
     cols=st.columns(3)
     for i,g in enumerate(GAMES):
         with cols[i%3]:
             icon,domain,description=GAME_INFO[g]
             st.markdown(f'<div class="glass"><div style="font-size:2rem">{icon}</div><p style="color:#8ee8f2;font-weight:700;margin:6px 0">{domain.upper()}</p><h3>{g}</h3><p class="option-note">{description}</p></div>',unsafe_allow_html=True)
-            if st.button(tr("Play this game"),key="home_"+g,use_container_width=True):
-                st.session_state.selected_game=g; st.session_state.nav="Play Games"; st.rerun()
+            st.button(
+                tr("Play this game"),
+                key="home_"+g,
+                use_container_width=True,
+                on_click=go_to_game,
+                args=(g,)
+            )
     if records:
         st.subheader("Recent activity")
         st.dataframe(pd.DataFrame(records[-5:][::-1]),hide_index=True,use_container_width=True)
 
 # ---------- Game screen and live countdown ----------
 elif page=="Play Games":
-    hero("🎮 Game Library","Choose a game and difficulty. Each round has its own countdown timer.")
+    hero("🎮 The Game Lounge", "Choose your favourite activity. Every round is a focused 2-minute challenge.")
     if st.session_state.play is None or st.session_state.play.get("finished"):
         saved_game=st.session_state.get("selected_game",GAMES[0])
         selected=st.selectbox("Choose a game",GAMES,index=GAMES.index(saved_game) if saved_game in GAMES else 0)
         difficulty=st.radio(tr("Difficulty"),list(DIFFICULTY),horizontal=True,format_func=tr)
         n,secs=DIFFICULTY[difficulty]
         icon,domain,description=GAME_INFO[selected]
-        st.markdown(f'<div class="glass"><div style="font-size:2.2rem">{icon}</div><p style="color:#8ee8f2;font-weight:700">{domain.upper()}</p><h3>{selected}</h3><p>{description}</p><p class="option-note">{n} questions · {secs} seconds per question · instant feedback after each answer.</p></div>',unsafe_allow_html=True)
+        st.markdown(f'<div class="glass"><div style="font-size:2.2rem">{icon}</div><p style="color:#8ee8f2;font-weight:700">{domain.upper()}</p><h3>{selected}</h3><p>{description}</p><p class="option-note">{n} questions · {secs // 60} minutes for the entire round · instant feedback after each answer.</p></div>',unsafe_allow_html=True)
         if st.button("▶ "+tr("Start game"),use_container_width=True):
             begin_game(selected,difficulty); st.rerun()
         if st.session_state.play and st.session_state.play.get("finished"):
@@ -478,7 +550,7 @@ elif page=="Play Games":
             p=st.session_state.play
             if not p or p.get("finished"): return
             remaining=max(0,int(p["deadline"]-time.time())) if not p["paused"] else int(p["remaining"])
-            total_time=p["seconds_per_question"]*len(p["questions"])
+            total_time=p["round_seconds"]
             mins,secs=divmod(remaining,60)
             st.markdown(f'<div class="timer">⏳ {mins:02d}:{secs:02d} remaining</div>',unsafe_allow_html=True)
             st.progress(remaining/max(total_time,1),text=f"Question {p['index']+1} of {len(p['questions'])}")
@@ -503,29 +575,48 @@ elif page=="Play Games":
             if True:
                 a,b=st.columns(2)
                 with a:
-                    if st.button("🔊 "+tr("Read question"),key=f"read_{p['index']}"): speak(q["q"]+" Option A. "+q["options"][0]+". Option B. "+q["options"][1]+". Option C. "+q["options"][2]+". Option D. "+q["options"][3],p["index"])
+                    if st.button("🔊 "+tr("Read question"),key='read_'+str(p["index"])):
+                        speak(q["q"] + ". " + ". ".join(
+                            f"Option {chr(65+i)}: {opt}" for i,opt in enumerate(q["options"])
+                        ), p["index"])
                 with b:
                     recording=st.audio_input("🎙️ "+tr("Record spoken answer"),key=f"audio_{p['index']}")
                     if recording:
                         transcript,err=transcribe_audio(recording)
-                        if err: st.info(err)
+                        if err:
+                            st.info(err)
                         elif transcript:
-                            st.caption("Heard: "+transcript)
-                            spoken=transcript.strip().casefold()
-                            match=re.search(r"\b(?:option\s*)?(a|ay|b|bee|c|see|sea|d|dee)\b", spoken)
-                            letter_map={"a":0,"ay":0,"b":1,"bee":1,"c":2,"see":2,"sea":2,"d":3,"dee":3}
-                            if match:
-                                p["selected"]=letter_map[match.group(1)]
+                            st.caption("🗣️ Heard: "+transcript)
+                            answer_index, command = spoken_answer_index(transcript, q["options"])
+                            if answer_index is not None:
+                                p["selected"] = answer_index
+                                st.success(f"Selected option {chr(65+answer_index)}. Press Submit answer to confirm.")
+                            elif command == "repeat":
+                                speak(q["q"] + ". " + ". ".join(
+                                    f"Option {chr(65+i)}: {opt}" for i,opt in enumerate(q["options"])
+                                ), "voice_repeat")
+                                st.info("Repeating the question and answer choices.")
+                            elif command == "pause":
+                                p["remaining"] = remaining
+                                p["paused"] = True
+                                st.rerun()
+                            elif command == "next" and p.get("answered"):
+                                if p["index"] + 1 >= len(p["questions"]):
+                                    finish_game()
+                                else:
+                                    p["index"] += 1
+                                    p["answered"] = False
+                                    p["selected"] = None
+                                    p["study_hidden"] = False
+                                st.rerun()
+                            elif command == "submit" and p.get("selected") is not None:
+                                p["answered"] = True
+                                p["was_correct"] = (p["selected"] == q["answer"])
+                                if p["was_correct"]: p["score"] += 1
+                                st.rerun()
                             else:
-                                for ix,opt in enumerate(q["options"]):
-                                    candidate=str(opt).casefold().strip()
-                                    if candidate and (candidate in spoken or spoken in candidate):
-                                        p["selected"]=ix
-                                        break
-                            if p["selected"] is not None:
-                                st.success(f"Heard: {transcript} · selected option {chr(65+p['selected'])}.")
-                            else:
-                                st.info(f"Heard: {transcript}. Please say A, B, C, D, or the full answer.")
+                                st.info("Say A, B, C, D, the answer itself, or 'repeat' / 'pause'.")
+
             if not p["answered"]:
                 labels=[f"{chr(65+i)}. {v}" for i,v in enumerate(q["options"])]
                 current=p["selected"]
@@ -541,8 +632,8 @@ elif page=="Play Games":
                 if p["was_correct"]: st.success("✓ Correct answer!")
                 else: st.error(f"Not quite. Correct answer: {chr(65+q['answer'])}. {q['options'][q['answer']]}")
                 st.info(q["explain"])
-                if True:
-                    speak(("Correct. " if p["was_correct"] else "Incorrect. The correct answer is "+q["options"][q["answer"]]+". ")+q["explain"],"feedback")
+                if st.session_state.get("voice_feedback", True):
+                    speak(("Correct. " if p["was_correct"] else "The correct answer is "+q["options"][q["answer"]]+". ")+q["explain"],"feedback")
                 if st.button(tr("Next question")+" →",key=f"next_{p['index']}",use_container_width=True):
                     if p["index"]+1>=len(p["questions"]): finish_game()
                     else:
@@ -569,31 +660,98 @@ elif page=="Play Games":
 
 # ---------- Progress ----------
 elif page=="My Progress":
-    hero("📈 My Progress","Your personal activity history and practice trends.")
-    if not records: st.info("No completed games yet. Start a game to build your history.")
+    hero("📈 Your Cognitive Insights", "A clear, encouraging picture of your practice journey — one session at a time.")
+    if not records:
+        st.info("Your dashboard will come alive after your first completed game.")
     else:
-        scores=[int(r.get("score",0)) for r in records]
-        a,b,c,d=st.columns(4)
-        a.metric("Games played",len(records)); b.metric("Average score",f"{sum(scores)/len(scores):.1f}%")
-        c.metric("Best score",f"{max(scores)}%"); d.metric("Correct answers",sum(int(r.get("correct",0)) for r in records))
-        trend=pd.DataFrame({"Score (%)":scores[-30:]},index=range(1,min(len(scores),30)+1))
-        st.line_chart(trend)
-        st.subheader("Recent game history")
-        st.dataframe(pd.DataFrame(records[::-1]),hide_index=True,use_container_width=True)
+        df = pd.DataFrame(records).copy()
+        for col in ["score", "correct", "total", "duration"]:
+            if col not in df:
+                df[col] = 0
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
+        if "date" not in df:
+            df["date"] = ""
+        df["date_dt"] = pd.to_datetime(df["date"], errors="coerce")
+        accuracy = df["correct"].sum() / max(df["total"].sum(), 1) * 100
+        k1,k2,k3,k4 = st.columns(4)
+        k1.metric("Sessions completed", len(df))
+        k2.metric("Average score", f"{df['score'].mean():.1f}%")
+        k3.metric("Answer accuracy", f"{accuracy:.1f}%")
+        k4.metric("Practice time", f"{int(df['duration'].sum()//60)} min")
+        st.markdown("### ✨ Your practice at a glance")
+        left,right = st.columns([1.25,1])
+        with left:
+            st.markdown('<div class="glass"><h3>Score journey</h3><p class="option-note">Your latest sessions, in the order you played them.</p></div>', unsafe_allow_html=True)
+            chart = df.tail(20).copy()
+            chart["Session"] = range(1, len(chart)+1)
+            st.line_chart(chart.set_index("Session")[["score"]], height=260)
+        with right:
+            st.markdown('<div class="glass"><h3>Activity mix</h3><p class="option-note">Sessions completed in each activity.</p></div>', unsafe_allow_html=True)
+            st.bar_chart(df.groupby("game").size().sort_values(ascending=False), height=260)
+        st.markdown("### 🧩 Skill-by-skill snapshot")
+        skill = df.groupby("game").agg(
+            Sessions=("game","count"),
+            **{"Average score (%)":("score","mean")},
+            **{"Correct answers":("correct","sum")},
+            **{"Questions attempted":("total","sum")},
+            **{"Practice time (min)":("duration",lambda x:round(x.sum()/60,1))}
+        ).reset_index().rename(columns={"game":"Activity"})
+        skill["Average score (%)"] = skill["Average score (%)"].round(1)
+        skill["Accuracy (%)"] = (skill["Correct answers"] / skill["Questions attempted"].clip(lower=1) * 100).round(1)
+        st.dataframe(skill, hide_index=True, use_container_width=True)
+        strongest = skill.sort_values("Average score (%)", ascending=False).iloc[0]
+        st.success(f"🌟 Your highest average so far is in **{strongest['Activity']}** ({strongest['Average score (%)']:.1f}%). Keep exploring all five activities.")
+        st.caption("These figures describe game practice only. They are not clinical measurements and cannot diagnose or track dementia.")
+        st.markdown("### 🗓️ Recent sessions")
+        display = df.sort_values("date_dt", ascending=False).drop(columns=["date_dt"], errors="ignore")
+        st.dataframe(display.head(15), hide_index=True, use_container_width=True)
+        st.download_button("⬇️ Download my progress report (CSV)",
+            df.drop(columns=["date_dt"], errors="ignore").to_csv(index=False),
+            "mindmitra_progress_report.csv", "text/csv", use_container_width=True)
 
 # ---------- Caregiver ----------
 elif page=="Caregiver Dashboard":
-    hero("🤝 Caregiver Dashboard","A simple overview of recorded game activity.")
+    hero("🤝 Caregiver Insights", "A supportive overview of practice activity across player profiles.")
     rows=[]
     for u in load_users():
-        for r in load_records(u["id"]): rows.append({"Player":u["name"],**r})
+        for r in load_records(u["id"]):
+            rows.append({"Player":u["name"], **r})
     if rows:
-        df=pd.DataFrame(rows)
-        a,b,c=st.columns(3); a.metric("Games recorded",len(df)); b.metric("Players",df.Player.nunique()); c.metric("Average score",f"{df.score.mean():.1f}%")
-        st.dataframe(df.sort_values("date",ascending=False),hide_index=True,use_container_width=True)
-        st.download_button("Download activity CSV",df.to_csv(index=False),"mindmitra_activity.csv","text/csv")
-    else: st.info("No activity has been recorded yet.")
-    st.caption("Game scores are for engagement only. They are not a medical assessment or diagnosis.")
+        df = pd.DataFrame(rows)
+        for col in ["score","correct","total","duration"]:
+            if col not in df:
+                df[col] = 0
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
+        if "date" not in df:
+            df["date"] = ""
+        a,b,c,d = st.columns(4)
+        a.metric("Sessions recorded", len(df))
+        b.metric("Player profiles", df.Player.nunique())
+        c.metric("Average score", f"{df.score.mean():.1f}%")
+        d.metric("Practice time", f"{int(df.duration.sum()//60)} min")
+        left,right = st.columns(2)
+        with left:
+            st.markdown("### Activity mix")
+            st.bar_chart(df.groupby("game").size().sort_values(ascending=False))
+        with right:
+            st.markdown("### Average score by activity")
+            st.bar_chart(df.groupby("game")["score"].mean().sort_values(ascending=False))
+        st.markdown("### Player overview")
+        overview = df.groupby("Player").agg(
+            Sessions=("game","count"),
+            **{"Average score (%)":("score","mean")},
+            **{"Correct answers":("correct","sum")},
+            **{"Practice time (min)":("duration",lambda x:round(x.sum()/60,1))}
+        ).reset_index()
+        overview["Average score (%)"] = overview["Average score (%)"].round(1)
+        st.dataframe(overview, hide_index=True, use_container_width=True)
+        st.markdown("### Session records")
+        st.dataframe(df.sort_values("date",ascending=False), hide_index=True, use_container_width=True)
+        st.download_button("⬇️ Download caregiver report (CSV)", df.to_csv(index=False),
+            "mindmitra_caregiver_report.csv", "text/csv")
+    else:
+        st.info("No activity has been recorded yet. Completed sessions will appear here.")
+    st.caption("These summaries describe engagement and recorded practice only. They are not medical assessments or diagnoses.")
 
 # ---------- About ----------
 elif page=="About":
