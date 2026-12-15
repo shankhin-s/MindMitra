@@ -253,7 +253,7 @@ BANK = {
  ("A phone is ringing while the kettle is boiling. What is the safest choice?", ["Attend to the kettle safely before answering", "Leave the boiling kettle unattended", "Ignore all safety", "Touch the hot kettle"], 0, "Attend to the hot appliance safely before dealing with the phone."),
 ],
 }
-DIFFICULTY = {"Easy":(3,75),"Medium":(5,60),"Hard":(7,50)}
+DIFFICULTY = {"Easy":(3,120),"Medium":(4,100),"Hard":(5,80)}
 GAMES = list(BANK)
 
 def make_questions(game, difficulty):
@@ -373,14 +373,15 @@ with st.sidebar:
     st.markdown("# 🧠 MindMitra")
     st.markdown(f"### {user['avatar']} {user['name']}")
     st.caption("COGNITIVE GAME STUDIO")
-    page=st.radio("Navigate",["Home","Play Games","My Progress","Caregiver Dashboard","Accessibility","About"],key="nav")
+    page=st.radio("Navigate",["Home","Play Games","My Progress","Caregiver Dashboard","About"],key="nav")
     st.session_state.page=page
+    if page == "Accessibility":
+        page = "Home"
+        st.session_state.nav = "Home"
     st.divider()
     st.markdown("**Today's practice**")
     today=sum(1 for r in records if r.get("date","").startswith(date.today().isoformat()))
     st.progress(min(today/3,1),text=f"{today} of 3 activities")
-    st.toggle("Voice assistance",key="voice_enabled",value=True)
-    st.toggle("Larger text",key="large_text",value=False)
     if st.button("Switch player",use_container_width=True):
         st.session_state.uid=None; st.session_state.play=None; st.rerun()
 
@@ -418,9 +419,6 @@ with st.sidebar:
                 st.rerun()
             else:
                 st.error("The profile could not be deleted. Please try again.")
-
-if st.session_state.get("large_text"):
-    st.markdown("<style>.stApp p,.stApp label,.stApp button{font-size:1.12rem!important}</style>",unsafe_allow_html=True)
 
 def hero(title, subtitle):
     st.markdown(f'<div class="hero"><h1>{title}</h1><p>{subtitle}</p></div>',unsafe_allow_html=True)
@@ -493,7 +491,7 @@ elif page=="Play Games":
                     st.rerun()
                 return
             st.markdown(f'<div class="glass"><p class="option-note">{p["game"]} · {p["difficulty"]}</p><h2>{html.escape(q["q"])}</h2></div>',unsafe_allow_html=True)
-            if st.session_state.get("voice_enabled"):
+            if True:
                 a,b=st.columns(2)
                 with a:
                     if st.button("🔊 Read question",key=f"read_{p['index']}"): speak(q["q"]+" Option A. "+q["options"][0]+". Option B. "+q["options"][1]+". Option C. "+q["options"][2]+". Option D. "+q["options"][3],p["index"])
@@ -534,7 +532,7 @@ elif page=="Play Games":
                 if p["was_correct"]: st.success("✓ Correct answer!")
                 else: st.error(f"Not quite. Correct answer: {chr(65+q['answer'])}. {q['options'][q['answer']]}")
                 st.info(q["explain"])
-                if st.session_state.get("voice_enabled"):
+                if True:
                     speak(("Correct. " if p["was_correct"] else "Incorrect. The correct answer is "+q["options"][q["answer"]]+". ")+q["explain"],"feedback")
                 if st.button("Next question →",key=f"next_{p['index']}",use_container_width=True):
                     if p["index"]+1>=len(p["questions"]): finish_game()
@@ -587,15 +585,6 @@ elif page=="Caregiver Dashboard":
         st.download_button("Download activity CSV",df.to_csv(index=False),"mindmitra_activity.csv","text/csv")
     else: st.info("No activity has been recorded yet.")
     st.caption("Game scores are for engagement only. They are not a medical assessment or diagnosis.")
-
-# ---------- Accessibility ----------
-elif page=="Accessibility":
-    hero("♿ Accessibility","Adjust how MindMitra presents questions and feedback.")
-    st.toggle("Voice assistance",key="voice_enabled")
-    st.toggle("Larger text",key="large_text")
-    st.write("Questions and answer feedback can be read aloud using your browser's speech synthesis.")
-    st.write("For voice answers, record a short response and say “option A”, “option B”, “option C” or “option D”.")
-    st.info("Speech transcription requires the optional SpeechRecognition package, an internet connection for online recognition, and microphone permission in your browser.")
 
 # ---------- About ----------
 elif page=="About":
