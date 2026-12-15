@@ -155,15 +155,46 @@ GAME_INFO = {
 
 BANK = {
 "Sequence Safari": [
- ("Which sequence repeats the same order: 🍎 → 🔑 → 🌼?", ["🍎 → 🔑 → 🌼", "🔑 → 🍎 → 🌼", "🌼 → 🔑 → 🍎", "🍎 → 🌼 → 🔑"], 0, "The correct order is apple, key, then flower."),
- ("Remember this order: 4, 8, 2, 6. Which number was third?", ["4", "8", "2", "6"], 2, "The third number in the sequence is 2."),
- ("Which item came immediately before the bell? Book → Cup → Bell → Leaf", ["Book", "Cup", "Bell", "Leaf"], 1, "Cup came immediately before the bell."),
- ("Complete the repeating pattern: 🌙 ☀️ 🌙 ☀️ …", ["🌙", "⭐", "☀️", "🌧️"], 0, "The pattern alternates moon and sun, so the moon comes next."),
- ("A list goes: red, blue, green, yellow. What was the second colour?", ["Red", "Blue", "Green", "Yellow"], 1, "Blue was second in the list."),
- ("Which number was missing from this order? 3, 6, 9, 12", ["3", "6", "9", "12"], 2, "The third number in the order is 9."),
- ("Remember: spoon, plate, cup. Which item was last?", ["Spoon", "Plate", "Cup", "Fork"], 2, "Cup was the last item."),
- ("What comes next in this repeating order: A, B, C, A, B, …", ["A", "B", "C", "D"], 2, "The pattern repeats A, B, C, so C comes next."),
- ("Which sequence is in alphabetical order?", ["D, B, C", "A, B, C", "C, A, B", "B, D, A"], 1, "A, B, C follows alphabetical order."),
+  ("Study these items for a few seconds: 🍋 → 🗝️ → 🧣 → 🐦 → 🕰️",
+   "After the display disappears, which item was immediately before the bird?",
+   ["The lemon", "The key", "The scarf", "The clock"], 2,
+   "The scarf came immediately before the bird."),
+  ("Study this route: Kitchen → Hall → Garden → Bedroom → Balcony",
+   "Without looking back, which room came two places after the hall?",
+   ["Kitchen", "Garden", "Bedroom", "Balcony"], 2,
+   "Two places after Hall is Bedroom."),
+  ("Remember these numbers: 8 – 3 – 9 – 1 – 6 – 4",
+   "What is the sum of the second and fifth numbers?",
+   ["7", "8", "9", "10"], 2,
+   "The second number was 3 and the fifth was 6. Their sum is 9."),
+  ("Remember this shopping list in order: rice, soap, apples, tea, bread",
+   "Which two items were directly next to tea?",
+   ["Soap and apples", "Apples and bread", "Rice and bread", "Bread and soap"], 1,
+   "Tea was between apples and bread."),
+  ("Study this pattern: ▲ ● ● ■ ▲ ● ● ■ ▲",
+   "What were the two symbols immediately before the final triangle?",
+   ["▲ ●", "● ■", "■ ▲", "● ●"], 1,
+   "Before the final triangle were circle and square."),
+  ("Remember the appointments: 9:15 dentist, 11:00 bank, 1:30 lunch, 3:00 pharmacy",
+   "Which appointment was scheduled immediately after the bank?",
+   ["Dentist", "Lunch", "Pharmacy", "None"], 1,
+   "Lunch at 1:30 followed the bank appointment."),
+  ("Study these letters: M – R – A – T – K – P",
+   "Which letter was third from the end?",
+   ["T", "K", "R", "A"], 0,
+   "Reading from the end gives P, K, T. The third from the end is T."),
+  ("Remember the sequence of actions: lock door, switch off light, collect bag, wear shoes, leave",
+   "What happened just before leaving?",
+   ["Collect bag", "Switch off light", "Wear shoes", "Lock door"], 2,
+   "Wearing shoes came immediately before leaving."),
+  ("Study these pairs: 2–B, 4–D, 6–F, 8–H",
+   "Which letter was paired with the number immediately before 8?",
+   ["B", "D", "F", "H"], 2,
+   "The number immediately before 8 was 6, paired with F."),
+  ("Remember this order: red, silver, blue, gold, green, white",
+   "If blue is removed, which colour becomes fourth?",
+   ["Gold", "Green", "White", "Silver"], 1,
+   "After removing blue, the fourth colour is green.")
 ],
 "Focus Finder": [
  ("Count the letter A:  B A C A D A F", ["2", "3", "4", "5"], 1, "There are three A letters."),
@@ -220,11 +251,16 @@ def make_questions(game, difficulty):
     # Reuse with shuffled options only when a game has fewer questions than requested.
     while len(chosen)<count: chosen += random.sample(source, min(count-len(chosen),len(source)))
     out=[]
-    for q,opts,answer,explain in chosen:
+    for item in chosen:
+        if len(item) == 5:
+            study, q, opts, answer, explain = item
+        else:
+            q, opts, answer, explain = item
+            study = None
         pairs=list(enumerate(opts)); random.shuffle(pairs)
         newopts=[p[1] for p in pairs]
         newanswer=next(i for i,p in enumerate(pairs) if p[0]==answer)
-        out.append({"q":q,"options":newopts,"answer":newanswer,"explain":explain})
+        out.append({"study":study,"q":q,"options":newopts,"answer":newanswer,"explain":explain})
     return out, seconds
 
 def begin_game(game, difficulty):
@@ -232,7 +268,8 @@ def begin_game(game, difficulty):
     st.session_state.play={"game":game,"difficulty":difficulty,"questions":qs,"index":0,
        "score":0,"answered":False,"selected":None,"started":time.time(),
        "deadline":time.time()+seconds*len(qs),"seconds_per_question":seconds,
-       "paused":False,"remaining":seconds*len(qs),"finished":False,"saved":False}
+       "paused":False,"remaining":seconds*len(qs),"finished":False,"saved":False,
+       "study_hidden":False}
 
 def finish_game(timed_out=False):
     p=st.session_state.play
@@ -255,19 +292,28 @@ def speak(text, key):
     </script>""",height=0)
 
 def transcribe_audio(audio):
-    if audio is None: return None, "Record an answer first."
+    """Transcribe a browser-recorded WAV file; PyAudio is not required for st.audio_input."""
+    if audio is None:
+        return None, "Record an answer first."
     try:
-        import speech_recognition as sr
         import io
-        recognizer=sr.Recognizer()
-        audio_bytes=audio.getvalue() if hasattr(audio,"getvalue") else audio.read()
+        import speech_recognition as sr
+        audio_bytes = audio.getvalue() if hasattr(audio, "getvalue") else audio.read()
+        if not audio_bytes:
+            return None, "The recording was empty. Please record your answer again."
+        recognizer = sr.Recognizer()
         with sr.AudioFile(io.BytesIO(audio_bytes)) as source:
-            clip=recognizer.record(source)
-        return recognizer.recognize_google(clip), ""
+            clip = recognizer.record(source)
+        try:
+            return recognizer.recognize_google(clip, language="en-IN"), ""
+        except sr.UnknownValueError:
+            return None, "I couldn't make out those words. Please speak clearly and try again."
+        except sr.RequestError as exc:
+            return None, f"Speech service unavailable. Check your internet connection and try again. ({exc})"
     except ImportError:
-        return None, "Voice transcription needs the optional SpeechRecognition package and a supported audio backend."
-    except Exception as e:
-        return None, f"Could not recognise speech: {e}"
+        return None, "Voice input needs SpeechRecognition. Install it with: python -m pip install SpeechRecognition"
+    except Exception as exc:
+        return None, f"Voice input error: {exc}"
 
 # ---------- Session and profile ----------
 if "uid" not in st.session_state: st.session_state.uid=None
@@ -389,6 +435,16 @@ elif page=="Play Games":
                 if st.button("▶ Resume",key="resume"): p["deadline"]=time.time()+p["remaining"]; p["paused"]=False; st.rerun()
                 return
             q=p["questions"][p["index"]]
+            if q.get("study") and not p.get("study_hidden"):
+                st.markdown(
+                    f'<div class="glass"><p class="option-note">MEMORY CHALLENGE · STUDY THE DISPLAY</p>'
+                    f'<h2>{html.escape(q["study"])}</h2>'
+                    f'<p>Take a moment to remember the details. The display will disappear before you answer.</p></div>',
+                    unsafe_allow_html=True)
+                if st.button("Hide display — ask me the question", key=f"hide_study_{p['index']}", use_container_width=True):
+                    p["study_hidden"] = True
+                    st.rerun()
+                return
             st.markdown(f'<div class="glass"><p class="option-note">{p["game"]} · {p["difficulty"]}</p><h2>{html.escape(q["q"])}</h2></div>',unsafe_allow_html=True)
             if st.session_state.get("voice_enabled"):
                 a,b=st.columns(2)
@@ -401,12 +457,21 @@ elif page=="Play Games":
                         if err: st.info(err)
                         elif transcript:
                             st.caption("Heard: "+transcript)
-                            match=re.search(r"\b(?:option\s*)?([abcd])\b",transcript.lower())
-                            if match: p["selected"]=ord(match.group(1))-97
+                            spoken=transcript.strip().casefold()
+                            match=re.search(r"\b(?:option\s*)?(a|ay|b|bee|c|see|sea|d|dee)\b", spoken)
+                            letter_map={"a":0,"ay":0,"b":1,"bee":1,"c":2,"see":2,"sea":2,"d":3,"dee":3}
+                            if match:
+                                p["selected"]=letter_map[match.group(1)]
                             else:
                                 for ix,opt in enumerate(q["options"]):
-                                    if opt.casefold() in transcript.casefold(): p["selected"]=ix; break
-                            if p["selected"] is not None: st.success(f"Selected option {chr(65+p['selected'])}.")
+                                    candidate=str(opt).casefold().strip()
+                                    if candidate and (candidate in spoken or spoken in candidate):
+                                        p["selected"]=ix
+                                        break
+                            if p["selected"] is not None:
+                                st.success(f"Heard: {transcript} · selected option {chr(65+p['selected'])}.")
+                            else:
+                                st.info(f"Heard: {transcript}. Please say A, B, C, D, or the full answer.")
             if not p["answered"]:
                 labels=[f"{chr(65+i)}. {v}" for i,v in enumerate(q["options"])]
                 current=p["selected"]
@@ -427,7 +492,7 @@ elif page=="Play Games":
                 if st.button("Next question →",key=f"next_{p['index']}",use_container_width=True):
                     if p["index"]+1>=len(p["questions"]): finish_game()
                     else:
-                        p["index"]+=1; p["answered"]=False; p["selected"]=None
+                        p["index"]+=1; p["answered"]=False; p["selected"]=None; p["study_hidden"]=False
                     st.rerun()
             c1,c2=st.columns(2)
             with c1:
